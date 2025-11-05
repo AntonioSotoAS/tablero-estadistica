@@ -24,7 +24,7 @@ from .utils import crear_snapshot_modificado
 from django.utils.decorators import method_decorator
 from django.utils.safestring import mark_safe
 from django.contrib import messages
-from django.db import transaction
+from django.db import transaction, connection
 from django.db.models.functions import Coalesce, Concat
 from .auditoria import marcar_audit
 from django.db.models import (
@@ -1576,45 +1576,54 @@ def meta_resumen_guardar_bulk(request):
     return JsonResponse({"ok": True, "resultados": resultados})
 
 
-#
-#OPCION B
-#
+#TODO ================================================================================================================
+
+#TODO ================================================================================================================
+
+# ===================================================================
+# OPCION B
+# ===================================================================
 class MetaResumenOpcionBListView(LoginRequiredMixin, ListView):
     template_name = "est/meta_resumen_opcion_b.html"
     context_object_name = "items"
 
+    # ------------------------
+    # Helpers de periodo/corte
+    # ------------------------
     def _get_periodo(self):
-        today = timezone.localdate()  # zona horaria de tu proyecto
-        # Nuevo: soporta ?period=YYYY-MM
+        today = timezone.localdate()
         period = self.request.GET.get("period")
         if period:
             try:
                 y, m = period.split("-")
-                year = int(y)
-                month = int(m)
-                # sanea mes fuera de rango
-                if month < 1 or month > 12:
-                    raise ValueError
-                return year, month
+                year, month = int(y), int(m)
+                if 1 <= month <= 12:
+                    return year, month
             except Exception:
-                pass  # si viene mal formado, caemos a year/month/today
+                pass
 
-        # Compatibilidad: year & month por separado
         try:
             year = int(self.request.GET.get("year", today.year))
             month = int(self.request.GET.get("month", today.month))
-            if month < 1 or month > 12:
+            if not (1 <= month <= 12):
                 month = today.month
             return year, month
         except Exception:
             return today.year, today.month
 
+    def _get_corte(self):
+        v = (self.request.GET.get("l_corte") or "Q").strip().upper()[:1]
+        return "Q" if v not in ("Q", "M") else v
+
+    # ---------------
+    # Query principal
+    # ---------------
     def get_queryset(self):
         year, month = self._get_periodo()
         self.year, self.month = year, month
+        self.l_corte = self._get_corte()  # 'Q' o 'M'
 
-        # --- Subquery: total de ingresos de FEBRERO por (anio, instancia) ---
-        # Si deseas otro mes, cambia n_mes_est=2 por el que corresponda.
+        # Subquery: ejemplo de totales (ajusta a tu mes/fuente real)
         subq_febrero_detalles = (
             mae_est_meta_detalles.objects
             .filter(n_anio_est=year, n_mes_est=2, n_instancia=OuterRef("n_instancia"))
@@ -1623,7 +1632,27 @@ class MetaResumenOpcionBListView(LoginRequiredMixin, ListView):
             .values("total")[:1]
         )
 
-        # Switches configurables (para la vista base)
+        # ¿Existe snapshot para ESTE corte?
+        existe_snapshot_corte = mae_est_meta_resumenes_modificado.objects.filter(
+            n_anio_est=year, n_mes_est=month, l_corte=self.l_corte
+        ).exists()
+
+        # Determina vista
+        self.vista = "modificado" if existe_snapshot_corte else "base"
+
+        if self.vista == "modificado":
+            # Carga SOLO los modificados del corte actual
+            return (
+                mae_est_meta_resumenes_modificado.objects
+                .select_related("n_id_modulo", "n_instancia", "n_instancia__c_org_jurisd")
+                .filter(n_anio_est=year, n_mes_est=month, l_corte=self.l_corte)
+                .annotate(
+                    ingreso_mes_feb=Coalesce(Subquery(subq_febrero_detalles), Value(0), output_field=IntegerField()),
+                )
+                .order_by("n_id_modulo_id", "n_instancia__c_org_jurisd_id", "n_instancia_id")
+            )
+
+        # Vista base
         subq_conf_egre = (
             conf_est_meta_conf.objects
             .filter(n_anio_est=year, n_mes_est=month, n_instancia=OuterRef("n_instancia"))
@@ -1640,25 +1669,6 @@ class MetaResumenOpcionBListView(LoginRequiredMixin, ListView):
             .values("m_op_pend_reserva")[:1]
         )
 
-        # ¿Existe snapshot?
-        existe_snapshot = mae_est_meta_resumenes_modificado.objects.filter(
-            n_anio_est=year, n_mes_est=month
-        ).exists()
-        self.vista = "modificado" if existe_snapshot else "base"
-
-        if self.vista == "modificado":
-            # ⬅️ AQUÍ ahora anotamos ingreso_mes_feb para que el template/JS lo tenga también en 'modificado'
-            return (
-                mae_est_meta_resumenes_modificado.objects
-                .select_related("n_id_modulo", "n_instancia", "n_instancia__c_org_jurisd")
-                .filter(n_anio_est=year, n_mes_est=month)
-                .annotate(
-                    ingreso_mes_feb=Coalesce(Subquery(subq_febrero_detalles), Value(0), output_field=IntegerField()),
-                )
-                .order_by("n_id_modulo_id", "n_instancia__c_org_jurisd_id", "n_instancia_id")
-            )
-
-        # Vista base con las mismas anotaciones que usabas
         return (
             mae_est_meta_resumenes.objects
             .select_related("n_id_modulo", "n_instancia", "n_instancia__c_org_jurisd")
@@ -1668,66 +1678,109 @@ class MetaResumenOpcionBListView(LoginRequiredMixin, ListView):
                 op_egre_act=Coalesce(Subquery(subq_conf_egre), Value(0), output_field=IntegerField()),
                 op_ing_act=Coalesce(Subquery(subq_conf_ing), Value(0), output_field=IntegerField()),
                 op_pend_act=Coalesce(Subquery(subq_conf_pend), Value(0), output_field=IntegerField()),
-                # Si tu template/JS esperan el alias 'ingreso_mes_feb' o 'ingajus', puedes duplicarlo:
                 ingreso_mes_feb=Coalesce(Subquery(subq_febrero_detalles), Value(0), output_field=IntegerField()),
-                # ing_ajustado_feb=Coalesce(Subquery(subq_febrero_detalles), Value(0), output_field=IntegerField()),
             )
             .order_by("n_id_modulo_id", "n_instancia__c_org_jurisd_id", "n_instancia_id")
         )
 
+    # ----------------
+    # Contexto Template
+    # ----------------
     def get_context_data(self, **kwargs):
-
         MESES_ES = ["", "Enero","Febrero","Marzo","Abril","Mayo","Junio",
-            "Julio","Agosto","Setiembre","Octubre","Noviembre","Diciembre"]
+                    "Julio","Agosto","Setiembre","Octubre","Noviembre","Diciembre"]
 
         ctx = super().get_context_data(**kwargs)
+
+        # Estado actual (si hay filas en modificado)
+        estado_actual = None
+        if self.vista == "modificado":
+            qs = ctx.get("items")
+            if qs:
+                # puede ser queryset o lista
+                first = qs[0] if isinstance(qs, list) else qs.first()
+                if first:
+                    estado_actual = getattr(first, "l_estado", None)
+
+        # Regla: para habilitar creación de M sólo si Q está CERRADO
+        q_cerrado = mae_est_meta_resumenes_modificado.objects.filter(
+            n_anio_est=self.year, n_mes_est=self.month, l_corte="Q", l_estado="C"
+        ).exists()
+
         month = self.month
-        ctx["anio_actual"] = self.year
-        ctx["mes_actual_num"] = month
-        ctx["mes_actual_sin_feb"] = month - 1
-        ctx["meses_falta"] = 12 - month
-        ctx["year"] = self.year
-        ctx["month"] = self.month
-        ctx["vista"] = self.vista
-        ctx["mes_nombre"] = MESES_ES[month]
+        ctx.update({
+            "anio_actual": self.year,
+            "mes_actual_num": month,
+            "mes_actual_sin_feb": month - 1,
+            "meses_falta": 12 - month,
+            "year": self.year,
+            "month": self.month,
+            "vista": self.vista,
+            "mes_nombre": MESES_ES[month],
+            "l_corte": self.l_corte,          # <-- importante para el template/JS
+            "estado_actual": estado_actual,   # 'T' / 'C' / None
+            "q_cerrado": q_cerrado,           # para deshabilitar botón de crear M si corresponde
+        })
         return ctx
 
+# ===================================================================
+
+# ===================================================================
+def _norm_corte(v: str | None) -> str:
+    v = (v or '').strip().upper()[:1]
+    return 'Q' if v not in ('Q', 'M') else v
+
+def _set_app_username(username: str | None):
+    if not username: 
+        return
+    with connection.cursor() as cur:
+        cur.execute("SET @app_username = %s", [username])
+
 @require_POST
+@transaction.atomic
 def crear_snapshot_temporal(request):
     try:
-        year = int(request.POST.get('year'))
-        month = int(request.POST.get('month'))
+        year   = int(request.POST.get('year'))
+        month  = int(request.POST.get('month'))
+        l_corte = _norm_corte(request.POST.get('l_corte') or 'Q')  # default Q
     except Exception:
         return HttpResponseBadRequest("Parámetros inválidos")
 
     try:
-        n_creados = crear_snapshot_modificado(year, month, request.user)  # <— PASA EL USER
-        return JsonResponse({'ok': True, 'creados': n_creados})
+        n = _crear_snapshot_modificado(year, month, request.user, l_corte)
+        return JsonResponse({'ok': True, 'creados': n})
     except Exception as e:
-        # Devuelve el error para que el front lo vea (mientras depuras)
         return JsonResponse({'ok': False, 'error': str(e)}, status=500)
 
-@transaction.atomic
-def crear_snapshot_modificado(year: int, month: int, user) -> int:
+def _crear_snapshot_modificado(year: int, month: int, user, l_corte: str) -> int:
+    _set_app_username(getattr(user, "username", None))
+
+    # 1) Fuente SIEMPRE desde la base del mes (no desde Q)
     src = (mae_est_meta_resumenes.objects
            .select_related('n_id_modulo','n_instancia')
            .filter(n_anio_est=year, n_mes_est=month))
-
     if not src.exists():
         return 0
 
-    # Evitar duplicados del periodo
-    aud_mae_est_meta_resumenes_modificado.objects.filter(
-        n_anio_est=year, n_mes_est=month
+    # 2) Permitir M solo si Q ya está CERRADO (regla opcional pero recomendada)
+    if l_corte == 'M':
+        existe_q_cerrado = mae_est_meta_resumenes_modificado.objects.filter(
+            n_anio_est=year, n_mes_est=month, l_corte='Q', l_estado='C'
+        ).exists()
+        if not existe_q_cerrado:
+            raise ValueError("Primero cierra el corte Quincenal (Q) antes de crear Mensual (M).")
+
+    # 3) Eliminar cualquier temporal previo del mismo corte (no toques cerrados)
+    mae_est_meta_resumenes_modificado.objects.filter(
+        n_anio_est=year, n_mes_est=month, l_corte=l_corte, l_estado='T'
     ).delete()
 
-    nuevos = []
     now = timezone.now()
+    nuevos = []
     for s in src:
-        obj = aud_mae_est_meta_resumenes_modificado(
-            n_id_meta_resumen = s.n_id_meta_resumen,
+        nuevos.append(mae_est_meta_resumenes_modificado(
             n_anio_est = s.n_anio_est,
-            n_mes_est = s.n_mes_est,
+            n_mes_est  = s.n_mes_est,
             n_id_modulo = s.n_id_modulo,
             n_instancia = s.n_instancia,
             m_estandar_prod = s.m_estandar_prod,
@@ -1750,15 +1803,96 @@ def crear_snapshot_modificado(year: int, month: int, user) -> int:
             x_niv_produc = s.x_niv_produc,
             m_niv_bueno = s.m_niv_bueno,
             m_niv_muy_bueno = s.m_niv_muy_bueno,
-            l_estado = 'A',
-            f_fecha_mod = now,
-        )
-        # Auditoría de APP → b_aud = 'I' (b_trns lo pondrá el TRIGGER)
-        marcar_audit(obj, user, 'I')
-        nuevos.append(obj)
 
-    aud_mae_est_meta_resumenes_modificado.objects.bulk_create(nuevos, batch_size=1000)
+            l_estado = 'T',
+            l_corte  = l_corte,  # 'Q' o 'M'
+            f_fecha_mod = now,
+
+            # flags editables
+            m_op_egre_otra_dep = False,
+            m_op_ing_otra_dep  = False,
+            m_op_pend_reserva  = False,
+            n_valor_modificado = None,
+            n_meta_opj         = None,
+        ))
+    mae_est_meta_resumenes_modificado.objects.bulk_create(nuevos, batch_size=1000)
     return len(nuevos)
+
+@require_POST
+@transaction.atomic
+def cerrar_corte(request):
+    try:
+        year   = int(request.POST.get('year'))
+        month  = int(request.POST.get('month'))
+        l_corte = _norm_corte(request.POST.get('l_corte'))
+    except Exception:
+        return HttpResponseBadRequest("Parámetros inválidos")
+
+    mods = (mae_est_meta_resumenes_modificado.objects
+            .select_for_update()
+            .filter(n_anio_est=year, n_mes_est=month, l_corte=l_corte, l_estado='T'))
+
+    n = mods.update(l_estado='C', f_fecha_mod=timezone.now())
+
+    # Si cierre es M, puedes volcar a "oficial"
+    if l_corte == 'M' and n > 0:
+        _volcar_a_oficial(year, month)
+
+    return JsonResponse({'ok': True, 'cerrados': n})
+
+
+def _volcar_a_oficial(year: int, month: int):
+    # Limpia oficial del periodo
+    mae_est_meta_resumenes.objects.filter(n_anio_est=year, n_mes_est=month).delete()
+
+    cerrados_m = (mae_est_meta_resumenes_modificado.objects
+                  .filter(n_anio_est=year, n_mes_est=month, l_corte='M', l_estado='C')
+                  .select_related('n_id_modulo','n_instancia'))
+    nuevos = []
+    for m in cerrados_m:
+        nuevos.append(mae_est_meta_resumenes(
+            n_anio_est=m.n_anio_est,
+            n_mes_est=m.n_mes_est,
+            n_id_modulo=m.n_id_modulo,
+            n_instancia=m.n_instancia,
+            m_estandar_prod=m.m_estandar_prod,
+            n_carg_procesal_ini=m.n_carg_procesal_ini,
+            m_t_resuelto=m.m_t_resuelto,
+            m_t_ingreso=m.m_t_ingreso,
+            m_t_ingreso_proy=m.m_t_ingreso_proy,
+            m_ing_proyectado=m.m_ing_proyectado,
+            m_carg_procesal_tram=m.m_carg_procesal_tram,
+            m_carg_procesal_min=m.m_carg_procesal_min,
+            m_carg_procesal_max=m.m_carg_procesal_max,
+            m_egre_otra_dep=m.m_egre_otra_dep,
+            m_ing_otra_dep=m.m_ing_otra_dep,
+            m_pend_reserva=m.m_pend_reserva,
+            m_meta_preliminar=m.m_meta_preliminar,
+            x_situacion_carga=m.x_situacion_carga,
+            m_avan_meta=m.m_avan_meta,
+            m_ideal_avan_meta=m.m_ideal_avan_meta,
+            m_ideal_avan_meta_ant=m.m_ideal_avan_meta_ant,
+            x_niv_produc=m.x_niv_produc,
+            m_niv_bueno=m.m_niv_bueno,
+            m_niv_muy_bueno=m.m_niv_muy_bueno,
+        ))
+    if nuevos:
+        mae_est_meta_resumenes.objects.bulk_create(nuevos, batch_size=1000)
+
+@require_POST
+@transaction.atomic
+def reabrir_corte(request):
+    try:
+        year   = int(request.POST.get('year'))
+        month  = int(request.POST.get('month'))
+        l_corte = _norm_corte(request.POST.get('l_corte'))
+    except Exception:
+        return HttpResponseBadRequest("Parámetros inválidos")
+
+    n = (mae_est_meta_resumenes_modificado.objects
+         .filter(n_anio_est=year, n_mes_est=month, l_corte=l_corte, l_estado='C')
+         .update(l_estado='T', f_fecha_mod=timezone.now()))
+    return JsonResponse({'ok': True, 'reabiertos': n})
 
 import logging
 logger = logging.getLogger(__name__)
@@ -1869,6 +2003,23 @@ class MetaResumenGuardarBulk(View):               # Define una clase basada en v
                 m_meta_preliminar_nueva = (obj.m_meta_preliminar - delta_anterior) + nuevo_delta
                 if m_meta_preliminar_nueva < 0:
                     m_meta_preliminar_nueva = 0
+
+                # >>> NUEVO: regla de negocio
+                if m_meta_preliminar_nueva > (obj.m_estandar_prod or 0):
+                    resultados.append({
+                        'pk': pk, 'ok': False,
+                        'msg': (
+                            f"Meta preliminar proyectada ({m_meta_preliminar_nueva:,}) supera el "
+                            f"estándar de producción ({(obj.m_estandar_prod or 0):,})."
+                        ),
+                        'violacion_regla': True,
+                        'valores': {
+                            'meta_base': (obj.m_meta_preliminar - (obj.n_valor_modificado or 0)),
+                            'valor_agregado_nuevo': nuevo_delta,
+                            'estandar': obj.m_estandar_prod
+                        }
+                    })
+                    continue
 
                 # ===========================================================================================================
                 #   CAMPO DE MESES
@@ -2625,7 +2776,6 @@ class MetaCuadroMensualJSONView(LoginRequiredMixin, View):
         
         return JsonResponse(response_data, safe=False)
 
-
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 
@@ -2697,7 +2847,6 @@ class LoginAPIView(View):
                 'success': False,
                 'error': f'Error interno: {str(e)}'
             }, status=500)
-
 
 @method_decorator(csrf_exempt, name='dispatch')
 class MetaCuadroMensualJSONPublicView(View):
