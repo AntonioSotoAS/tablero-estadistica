@@ -14,7 +14,6 @@
 {% endblock  %}
 
 {% block body_container %}
-
 <style>
   .tabla-borde-negro { --bs-border-color: #000; }
 
@@ -47,94 +46,127 @@
   /* versión XS para celdas apretadas */
   .toggle.toggle-xs{ --h:18px; --w:44px; }
   .toggle.toggle-sm{ --h:20px; --w:50px; }
+
+
+  /* resalta el input inválido */
+  .is-invalid { border-color:#dc3545 !important; }
+  .help-regla { font-size:11px; color:#dc3545; display:none; }
+  .is-invalid + .help-regla { display:block; }
+
 </style>
 
 <div class="container mt-5">
-
   <div class="card mt-3">
-<div class="card-header">
+    <div class="card-header">
+      <div class="row">  
+        <div class="col-12 justify-content-center">
+          <h2 class="mb-0 fw-bold text-center">Metas Resúmenes — {{ mes_nombre }} {{ anio }} de {{ year }}</h2>
+        </div>
+
+        <div class="col-12 d-flex flex-wrap align-items-center gap-2 mt-2">
+          
+
+          <div class="ms-auto d-flex flex-wrap gap-2">
+            {# === SOLO UNA RAMA ACTIVA SEGÚN ESTADO/VISTA === #}
+
+            {# 1) Vista MODIFICADO + estado C: SOLO reabrir #}
+            {% if vista == 'modificado' and estado_actual == 'C' %}
+              <form id="frmVolverAbr" method="post" action="{% url 'est:reabrir_corte' %}" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="year" value="{{ year }}">
+                <input type="hidden" name="month" value="{{ month }}">
+                <input type="hidden" name="l_corte" id="reabrir_l_corte" value="{{ l_corte }}">
+                <button type="submit" class="btn btn-outline-danger">Volver a Abrir ({{ l_corte }})</button>
+              </form>
+
+            {# 2) Vista MODIFICADO + estado T: Guardar + Cerrar #}
+            {% elif vista == 'modificado' and estado_actual == 'T' %}
+              <button id="btnGuardarTodo" class="btn btn-success">Guardar todo</button>
+              <form id="frmCerrarDef" method="post" action="{% url 'est:cerrar_corte' %}" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="year" value="{{ year }}">
+                <input type="hidden" name="month" value="{{ month }}">
+                <input type="hidden" name="l_corte" id="cerrar_l_corte" value="{{ l_corte }}">
+                <button type="submit" class="btn btn-danger">Cerrado definitivo ({{ l_corte }})</button>
+              </form>
+
+            {# 3) Vista BASE: Crear temporal (reglas por corte) #}
+            {% elif vista == 'base' %}
+              <form id="frmCrearSnapshot" method="post" action="{% url 'est:crear_snapshot_temporal' %}" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="year" value="{{ year }}">
+                <input type="hidden" name="month" value="{{ month }}">
+                <input type="hidden" name="l_corte" id="crear_l_corte" value="{{ l_corte }}">
+                {# Si corte M y Q no está cerrado, deshabilita #}
+                <button type="submit"
+                        class="btn btn-warning"
+                        {% if l_corte == 'M' and not q_cerrado %}disabled title="Primero cierra Quincenal (Q)."{% endif %}>
+                  Crear versión temporal ({{ l_corte }})
+                </button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {################################################################################}
+  {############################ COLUMNA DE OPCIONES ###############################}
+  {################################################################################}
   <div class="row">
-    <div class="col-12 justify-content-center">
-      <h2 class="mb-0 fw-bold text-center">Metas Resúmenes — {{ mes_nombre }} {{ anio }} de {{ year }}</h2>
-    </div>
+    <div class="col-md-6 col-12">
+      <div class="card mt-3">
+        <div class="card-body py-2">
+          <form class="row g-2 align-items-end" method="get" action="">
+            <div class="col-auto">
+              <label for="period" class="form-label mb-0">Periodo</label>
+              <input
+                type="month"
+                id="period"
+                name="period"
+                class="form-control form-control-sm"
+                value="{{ year }}-{{ month|add:'0'|slice:'-2' }}"
+                />
+            </div>
 
-    <div class="col-12 d-flex justify-content-center">
-      {% if vista == 'modificado' %}
-        {% if items and items.0.l_estado == 'C' %}
-          <div class="d-flex gap-2">
-            <form id="frmVolverAbr" method="post" action="{% url 'est:meta_resumen_volver_abrir' %}" class="d-inline">
-              {% csrf_token %}
-              <input type="hidden" name="year" value="{{ year }}">
-              <input type="hidden" name="month" value="{{ month }}">
-              <button type="submit" class="btn btn-label-danger">
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" viewBox="0 0 640 640">
-                  <path fill="currentColor" d="M416 160C416 124.7 444.7 96 480 96C515.3 96 544 124.7 544 160L544 192C544 209.7 558.3 224 576 224C593.7 224 608 209.7 608 192L608 160C608 89.3 550.7 32 480 32C409.3 32 352 89.3 352 160L352 224L192 224C156.7 224 128 252.7 128 288L128 512C128 547.3 156.7 576 192 576L448 576C483.3 576 512 547.3 512 512L512 288C512 252.7 483.3 224 448 224L416 224L416 160z"/>
-                </svg>
-                Volver a Abrir</button>
-            </form>
-          </div>
-          {% else %}
-          <div class="d-flex gap-2">
-            <button id="btnGuardarTodo" class="btn btn-label-success">
-              <svg xmlns="http://www.w3.org/2000/svg" width="20" viewBox="0 0 640 640">
-                <path fill="currentColor" d="M160 96C124.7 96 96 124.7 96 160L96 480C96 515.3 124.7 544 160 544L480 544C515.3 544 544 515.3 544 480L544 237.3C544 220.3 537.3 204 525.3 192L448 114.7C436 102.7 419.7 96 402.7 96L160 96zM192 192C192 174.3 206.3 160 224 160L384 160C401.7 160 416 174.3 416 192L416 256C416 273.7 401.7 288 384 288L224 288C206.3 288 192 273.7 192 256L192 192zM320 352C355.3 352 384 380.7 384 416C384 451.3 355.3 480 320 480C284.7 480 256 451.3 256 416C256 380.7 284.7 352 320 352z"/></svg><path d="M160 96C124.7 96 96 124.7 96 160L96 480C96 515.3 124.7 544 160 544L480 544C515.3 544 544 515.3 544 480L544 237.3C544 220.3 537.3 204 525.3 192L448 114.7C436 102.7 419.7 96 402.7 96L160 96zM192 192C192 174.3 206.3 160 224 160L384 160C401.7 160 416 174.3 416 192L416 256C416 273.7 401.7 288 384 288L224 288C206.3 288 192 273.7 192 256L192 192zM320 352C355.3 352 384 380.7 384 416C384 451.3 355.3 480 320 480C284.7 480 256 451.3 256 416C256 380.7 284.7 352 320 352z"/>
-              </svg>
-              Guardar todo
-            </button>
-            <form id="frmCerrarDef" method="post" action="{% url 'est:meta_resumen_cerrar_definitivo' %}" class="d-inline">
-              {% csrf_token %}
-              <input type="hidden" name="year" value="{{ year }}">
-              <input type="hidden" name="month" value="{{ month }}">
-              <button type="submit" class="btn btn-label-danger">
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" viewBox="0 0 640 640">
-                  <path fill="currentColor" d="M256 160L256 224L384 224L384 160C384 124.7 355.3 96 320 96C284.7 96 256 124.7 256 160zM192 224L192 160C192 89.3 249.3 32 320 32C390.7 32 448 89.3 448 160L448 224C483.3 224 512 252.7 512 288L512 512C512 547.3 483.3 576 448 576L192 576C156.7 576 128 547.3 128 512L128 288C128 252.7 156.7 224 192 224z"/>
-                </svg>
-                Cerrado definitivo</button>
-            </form>
-          </div>
-        {% endif %}
-        {% else %}
-          <form id="frmCrearSnapshot" method="post" action="{% url 'est:crear_snapshot_temporal' %}" class="d-inline">
-            {% csrf_token %}
-            <input type="hidden" name="year" value="{{ year }}">
-            <input type="hidden" name="month" value="{{ month }}">
-            <button type="submit" class="btn btn-warning btn-sm">Crear versión temporal</button>
+            <div class="col-auto">
+              <button type="submit" class="btn btn-primary btn-sm">Ver</button>
+            </div>
+
+            <div class="col-auto">
+              <!-- Limpia filtros y vuelve al mes actual (sin parámetros) -->
+              <a href="{% url 'est:meta_resumen_b_list' %}" class="btn btn-outline-secondary btn-sm">
+                Mes actual
+              </a>
+            </div>
+
+            <div class="col-auto text-muted small">
+              Mostrando: <strong>{{ mes_nombre }} {{ year }}</strong>
+            </div>
           </form>
-      {% endif %}
+        </div>
+      </div>
     </div>
-  </div>
-</div>
 
-  </div>
-  <div class="card mt-3">
-    <div class="card-body py-2">
-      <form class="row g-2 align-items-end" method="get" action="">
-        <div class="col-auto">
-          <label for="period" class="form-label mb-0">Periodo</label>
-          <input
-            type="month"
-            id="period"
-            name="period"
-            class="form-control form-control-sm"
-            value="{{ year }}-{{ month|add:'0'|slice:'-2' }}"
-            />
-        </div>
+    <div class="col-md-6 col-12">
+      <div class="card mt-3">
+        <div class="card-body py-2">
+          {# Selector de corte #}
+          <div class="flex-grow-1">
+            <label for="l_corte" class="form-label mb-1 fw-bold">Tipo de Corte:</label>
+            <span id="badge-corte-actual" class="mx-1 badge bg-primary">
+            Corte: {{ l_corte }}{% if l_corte == 'Q' %} (Quincenal){% else %} (Mensual){% endif %}
+          </span>
+            <select id="l_corte" name="l_corte" class="form-select form-select-sm ">
+              <option value="Q" {% if l_corte == 'Q' %}selected{% endif %}>Quincenal</option>
+              <option value="M" {% if l_corte == 'M' %}selected{% endif %}>Mensual</option>
+            </select>
+          </div>
 
-        <div class="col-auto">
-          <button type="submit" class="btn btn-primary btn-sm">Ver</button>
+          
         </div>
-
-        <div class="col-auto">
-          <!-- Limpia filtros y vuelve al mes actual (sin parámetros) -->
-          <a href="{% url 'est:meta_resumen_b_list' %}" class="btn btn-outline-secondary btn-sm">
-            Mes actual
-          </a>
-        </div>
-
-        <div class="col-auto text-muted small">
-          Mostrando: <strong>{{ mes_nombre }} {{ year }}</strong>
-        </div>
-      </form>
+      </div>
     </div>
   </div>
 
@@ -190,7 +222,7 @@
             >
               <td style="font-size:11px">{{ forloop.counter }}</td>
               <td style="font-size:11px;" class="bg-label-info text-dark">{{ r.n_instancia.x_nom_instancia }}</td>
-              <td style="font-size:11px">{{ r.m_estandar_prod }}</td>
+              <td style="font-size:11px" class="td-estandar" >{{ r.m_estandar_prod }}</td>
               <td style="font-size:11px;background:#D9D9D9" class="text-dark text-center">{{ r.n_carg_procesal_ini }}</td>
               <td style="font-size:11px" class="td-ing-total">{{ r.m_t_ingreso }}</td>
               <td style="font-size:11px" class="td-ing-proy">{{ r.m_ing_proyectado }}</td>
@@ -239,7 +271,7 @@
             >
               <td style="font-size:11px">{{ forloop.counter }}</td>
               <td style="font-size:11px;" class="bg-label-info text-dark">{{ r.n_instancia.x_nom_instancia }}</td>
-              <td style="font-size:11px">{{ r.m_estandar_prod }}</td>
+              <td style="font-size:11px" class="td-estandar">{{ r.m_estandar_prod }}</td>
               <td style="font-size:11px;background:#D9D9D9" class="text-dark text-center td-tram-ini">{{ r.n_carg_procesal_ini }}</td>
               <td style="font-size:11px" class="td-ing-total">{{ r.m_t_ingreso }}</td>
               <td style="font-size:11px" class="td-ing-proy">{{ r.m_ing_proyectado }}</td>
@@ -394,12 +426,15 @@
   function swalOk(texto='Operación exitosa', titulo='¡Listo!') {
     return Swal.fire({ icon: 'success', title: titulo, text: texto, timer: 2000, showConfirmButton: false });
   }
+
   function swalWarn(texto='Revisa los datos', titulo='Atención') {
     return Swal.fire({ icon: 'warning', title: titulo, text: texto });
   }
+
   function swalInfo(texto='Información', titulo='Aviso') {
     return Swal.fire({ icon: 'info', title: titulo, text: texto, timer: 2000, showConfirmButton: false });
   }
+
   function swalErr(texto='Ocurrió un error inesperado', titulo='Ups…') {
     return Swal.fire({ icon: 'error', title: titulo, text: texto });
   }
@@ -411,9 +446,11 @@
     const n=parseInt(v,10);
     return isNaN(n)?0:n;
   }
+
   function formatMiles(n){
     return (''+n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
+
   function setCellIfChanged($td, newValue) {
     const formatted = formatMiles(newValue);
     const prev = $td.data('prev');
@@ -425,6 +462,7 @@
     else $td.text(formatted).removeClass('font-weight-bold fs-5');
     $td.data('prev', newValue);
   }
+
   function getNumFromCell($tr, selector){
     const $el = $tr.find(selector);
     if (!$el.length) return 0;
@@ -515,20 +553,66 @@
     recalcRow($(this).closest('tr'));
   });
 
+  // ===== Helpers nuevos =====
+  function hayInvalidos(){
+    return $('.txt-valor-agregado.is-invalid').length > 0;
+  }
+  function toggleGuardar(disabled){
+    const $btn = $('#btnGuardarTodo');
+    if ($btn.length) $btn.prop('disabled', !!disabled);
+  }
+  function validarFilaValorAgregado($in){
+    const $tr   = $in.closest('tr');
+    const $meta = $tr.find('.meta-preliminar');
+    const base  = toInt($meta.data('meta-base'));     // base (de BD)
+    const delta = toInt($in.val());                   // valor agregado (input)
+    const nuevo = base + delta;                       // meta preliminar nueva
+
+    // pinta la meta en la celda
+    if (delta !== 0) $meta.addClass('font-weight-bold fs-5');
+    else $meta.removeClass('font-weight-bold fs-5');
+    $meta.text(formatMiles(nuevo));
+
+    // validación contra estándar
+    const estandar = toInt($tr.find('.td-estandar').text());
+    if (nuevo > estandar){
+      $in.addClass('is-invalid');
+      if (!$in.next('.help-regla').length){
+        $in.after('<div class="help-regla" style="font-size:11px;color:#dc3545">La meta (base + agregado) no puede superar el estándar.</div>');
+      }
+    } else {
+      $in.removeClass('is-invalid');
+      $in.next('.help-regla').remove();
+    }
+    toggleGuardar(hayInvalidos());
+  }
+
   // ---- Inicialización: recalcular al iniciar ----
   $(function () {
     if ($.fn.DataTable && $.fn.DataTable.isDataTable(TABLE_ID)) {
       dtMeta = $(TABLE_ID).DataTable();
     }
-    $(`${TABLE_ID} tbody tr`).each(function(){ recalcRow($(this)); });
+    $(`${TABLE_ID} tbody tr`).each(function(){
+      recalcRow($(this));
+    });
+
+    // tras recálculo inicial, valida todas las filas visibles
+    $(`${TABLE_ID} tbody tr .txt-valor-agregado`).each(function(){
+      validarFilaValorAgregado($(this));
+    });
   });
+
 
   // ---- Recalcular en cada draw de DataTables ----
   $(document).on('draw.dt', function(){
     if (SKIP_RECALC) return;
     $(`${TABLE_ID} tbody tr`).each(function(){ recalcRow($(this)); });
+    // volver a validar tras redraw
+    $(`${TABLE_ID} tbody tr .txt-valor-agregado`).each(function(){
+      validarFilaValorAgregado($(this));
+    });
   });
-
+  
   $(document).on('input', '.txt-valor-agregado', function(){
     const $tr   = $(this).closest('tr');
     const $meta = $tr.find('.meta-preliminar');
@@ -701,6 +785,61 @@
     }).always(function(){
       $btn.prop('disabled', false).text('Guardando...');
       $btn.text('Guardar todo');
+    });
+  });
+
+</script>
+
+<script>
+  function getCorteActual(){
+    const sel = document.getElementById('l_corte');
+    return ((sel && sel.value) ? sel.value : '{{ l_corte|default:"Q" }}').toUpperCase();
+  }
+
+  function syncCorteHidden(){
+    const v = getCorteActual();
+    ['crear_l_corte','cerrar_l_corte','reabrir_l_corte'].forEach(id=>{
+      const el=document.getElementById(id); if(el) el.value=v;
+    });
+
+    const btnCrear  = document.querySelector('#frmCrearSnapshot button[type="submit"]');
+    const btnCerrar = document.querySelector('#frmCerrarDef button[type="submit"]');
+    const btnAbrir  = document.querySelector('#frmVolverAbr button[type="submit"]');
+
+    const largo = (v==='M')?'Mensual':'Quincenal';
+    if(btnCrear)  btnCrear.innerText  = `Crear versión temporal (${v})`;
+    if(btnCerrar) btnCerrar.innerText = `Cerrado definitivo (${v})`;
+    if(btnAbrir)  btnAbrir.innerText  = `Volver a Abrir (${v})`;
+
+    const badge = document.getElementById('badge-corte-actual');
+    if (badge) badge.textContent = `Corte: ${v} (${largo})`;
+  }
+
+  document.addEventListener('DOMContentLoaded', ()=>{
+    const sel = document.getElementById('l_corte');
+    if (sel) sel.addEventListener('change', syncCorteHidden);
+    syncCorteHidden();
+  });
+</script>
+
+<script>
+  document.addEventListener('DOMContentLoaded', ()=>{
+    const sel = document.getElementById('l_corte');
+    if (!sel) return;
+
+    sel.addEventListener('change', ()=>{
+      const params = new URLSearchParams(window.location.search);
+
+      // mantiene el periodo actual si está en el form
+      const periodEl = document.getElementById('period');
+      if (periodEl && periodEl.value) params.set('period', periodEl.value);
+
+      params.set('l_corte', sel.value);  // Q o M
+      // opcional: si usas year/month separados
+      // params.set('year', '{{ year }}');
+      // params.set('month', '{{ month }}');
+
+      window.location.search = params.toString();
     });
   });
 </script>

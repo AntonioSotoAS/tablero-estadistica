@@ -66,6 +66,11 @@ urlpatterns = [
     path("meta-resumen/<int:pk>/modificar/", views.meta_resumen_guardar_modificado, name="meta_resumen_guardar_modificado"),
     path("meta-resumen/modificar/bulk/", views.meta_resumen_guardar_bulk, name="meta_resumen_guardar_bulk"),
 
+    path("metas/snapshot/crear/", views.crear_snapshot_temporal, name="crear_snapshot_temporal"),
+    path("metas/corte/cerrar/", views.cerrar_corte, name="cerrar_corte"),
+    path("metas/corte/reabrir/", views.reabrir_corte, name="reabrir_corte"),
+    path("metas/volver-abrir/", views.meta_resumen_volver_abrir, name="meta_resumen_volver_abrir"),
+
     path('meta-b/', MetaResumenOpcionBListView.as_view(), name='meta_resumen_b_list'),
     path('meta-b/crear-snapshot/', crear_snapshot_temporal, name='crear_snapshot_temporal'),
     path('meta-b/guardar-bulk/', MetaResumenGuardarBulk.as_view(), name='meta_resumen_guardar_bulk'),

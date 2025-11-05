@@ -400,7 +400,13 @@ class aud_mae_est_meta_resumenes_modificado(TablaControl, TablaAuditoria):
     m_niv_bueno = models.IntegerField()
     m_niv_muy_bueno = models.IntegerField()
     f_fecha_mod = models.DateTimeField(auto_now=True)
-    l_estado = models.CharField(max_length=1,default='A',null=True)
+    l_estado = models.CharField(max_length=1,default='T',null=True)
+    m_op_egre_otra_dep = models.BooleanField(default=False)
+    m_op_ing_otra_dep  = models.BooleanField(default=False)
+    m_op_pend_reserva  = models.BooleanField(default=False)
+    n_valor_modificado = models.IntegerField(null=True,blank=True)
+    n_meta_opj = models.IntegerField(null=True,blank=True)
+    l_corte = models.CharField(max_length=1, default='Q', null=True)
     
     class Meta:
         db_table = 'aud_mae_est_meta_resumenes_modificado'
